@@ -24,7 +24,7 @@ class NodeItemNameConfirm(NodeBase):
     def process(self, state: QueryGraphState) -> QueryGraphState:
         """
         必要参数：session_id、original_query
-        更新参数：history、rewritten_query、item_names、answer
+        更新参数：history、item_names、answer
 
         :param state: 工作流状态对象
         :return: 更新后的状态对象
@@ -44,13 +44,8 @@ class NodeItemNameConfirm(NodeBase):
         message_id = save_chat_message(session_id, "user", original_query)
         logger.info(f"步骤3：用户消息已初始保存, ID: {message_id}")
 
-        # 步骤4：提取信息
-        extract_res = self._step_4_extract_info(original_query, history)
-        
-        item_names = extract_res.get("item_names")
-        rewritten_query = extract_res.get("rewritten_query", original_query)
-        # 更新状态
-        state["rewritten_query"] = rewritten_query
+        # 步骤4：提取商品名称
+        item_names = self._step_4_extract_item_names(original_query, history)
 
         # 5. & 6. 如果有提取到商品名，进行搜索和对齐
         align_result = {}
@@ -64,7 +59,7 @@ class NodeItemNameConfirm(NodeBase):
         state = self._step_7_check_confirmation(state, align_result, history)
 
         # 8. 写入最终历史
-        self._step_8_write_history(state, session_id, rewritten_query, message_id)
+        self._step_8_write_history(state, session_id, message_id)
 
         add_done_task(state.get("session_id"), self.name, state.get("is_stream"))
         return state
@@ -89,20 +84,8 @@ class NodeItemNameConfirm(NodeBase):
 
         return session_id, original_query
 
-    def _step_4_extract_info(self, original_query, history):
-
-        """
-       利用LLM从当前问题以及历史会话中提取出主要询问的商品名称item_names（可多个，JSON列表形式）
-       若商品名不够明确则返回空列表，同时根据上下文重新改写问题，保证问题独立完整
-       :param query: 字符串 - 用户当前原始查询问题（如："这个多少钱？"）
-       :param history: 列表[字典] - 近期会话历史，每条消息含role/text等字段，
-                       格式：[{"role": "user/assistant", "text": "消息内容", "_id": "消息ID"}, ...]
-       :return: 字典 - 提取结果，固定包含2个字段，格式：
-                {
-                    "item_names": ["商品名1", "商品名2", ...],  # 提取的商品名列表，无则空列表
-                    "rewritten_query": "改写后的完整问题"       # 包含商品名的独立问题，无则返回原始query
-                }
-       """
+    def _step_4_extract_item_names(self, original_query, history) -> List[str]:
+        """从当前问题和历史会话中提取商品名称，无法确定时返回空列表。"""
 
         try:
             # 1. 准备提示词
@@ -138,41 +121,29 @@ class NodeItemNameConfirm(NodeBase):
 
             # 4. 调用模型
             response = chat_model.invoke(messages)
-            content = response.content
+            content = response.content.strip()
+            if content.startswith("```json") and content.endswith("```"):
+                content = content.removeprefix("```json").removesuffix("```")
 
-            # 5. 数据清洗：去掉可能的代码围栏（```json 和 ```）
-            if content.startswith("```json"):
-                # content = content[6:]
-                content.replace("```json", "").replace("```", "")
-
-            # 6. JSON数据的解析（将JSON字符串转换为字典）
             result = json.loads(content)
+            item_names = result.get("item_names") if isinstance(result, dict) else None
+            if not isinstance(item_names, list) or not all(isinstance(name, str) for name in item_names):
+                logger.warning("大模型返回的 item_names 必须是字符串列表")
+                return []
 
-            # 7. 健壮性判断：确保返回结果包含item_names和rewritten_query字段
-            if "item_names" not in result:
-                logger.warning("大模型返回结果缺少item_names字段")
-                result = {"item_names": []}
-
-            if "rewritten_query" not in result:
-                logger.warning("大模型返回结果缺少rewritten_query字段")
-                result = {"rewritten_query": original_query}
-
-            result["item_names"] = [
+            return [
                 name
                 .replace(" ", "")
                 .replace("\n", "")
                 .replace("\t", "")
                 .replace("\r", "")
-                for name in result["item_names"]
+                for name in item_names
             ]
-
-            return result
 
         except Exception as e:
             # 捕获所有异常（如LLM调用失败、JSON解析失败等），记录错误日志
             logger.error(f"大模型调用异常：{e}")
-            # 异常时返回默认结果：空商品名列表+原始查询
-            return {"item_names": [], "rewritten_query": None}
+            return []
 
     def _step_5_vectorize_and_query(self, item_names) -> List[Dict]:
         """
@@ -377,13 +348,12 @@ class NodeItemNameConfirm(NodeBase):
         state["item_names"] = []
         return state
 
-    def _step_8_write_history(self, state, session_id, rewritten_query, message_id):
+    def _step_8_write_history(self, state, session_id, message_id):
         """
-         8 把本次处理的核心信息（用户问题、助手答案、商品名、改写查询）写入MongoDB的会话历史
+         8 把用户问题、澄清回复和商品名写入MongoDB的会话历史
          包含2个核心操作：1. 写入助手答案（若有）；2. 更新用户原始问题的关联信息
-         :param state: 字典 - step6更新后的会话状态，包含answer/item_names等字段
+         :param state: 字典 - 步骤7更新后的会话状态，包含answer/item_names等字段
          :param session_id: 字符串 - 会话唯一标识
-         :param rewritten_query: 字符串 - step3改写后的完整问题
          :param message_id: 字符串 - 本次用户问题的消息唯一ID
          :return:
          """
@@ -402,7 +372,6 @@ class NodeItemNameConfirm(NodeBase):
             role="user",
             text=state.get("original_query"),
             item_names=state.get("item_names"),
-            rewritten_query=rewritten_query,
             message_id=message_id
         )
 

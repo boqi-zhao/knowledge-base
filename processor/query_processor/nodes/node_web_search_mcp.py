@@ -27,7 +27,7 @@ class NodeWebSearchMcp(NodeBase):
         :return: 更新后的状态对象
         """
 
-        query = state.get("rewritten_query")
+        query = state.get("rewritten_query") or state.get("original_query", "")
         result = asyncio.run(self._mcp_call(query))
         web_docs = []
         if result:

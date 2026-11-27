@@ -1,6 +1,6 @@
 # processor/query_processor/state.py
 
-from typing import TypedDict, List
+from typing import TypedDict, List, NotRequired
 
 class QueryGraphState(TypedDict):
     """
@@ -28,6 +28,6 @@ class QueryGraphState(TypedDict):
 
     # 辅助信息
     item_names: List[str]  # 提取出的商品名称
-    rewritten_query: str  # 改写后的问题
+    rewritten_query: NotRequired[str]  # 可选的改写问题
     history: list  # 历史对话记录
     is_stream: bool  # 是否流式输出

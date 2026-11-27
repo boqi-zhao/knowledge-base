@@ -25,10 +25,10 @@ class NodeSearchEmbedding(NodeBase):
         """
         try:
              # 1、用户问题和已确认商品名
-             query = state.get("rewritten_query")
+             query = state.get("rewritten_query") or state.get("original_query", "")
              item_names = state.get("item_names")
 
-             # 2. 将改写后的问题向量化
+             # 2. 将检索问题向量化
              embeddings = generate_embeddings([query])
              dense_vector = embeddings.get("dense")[0]
              sparse_vector = embeddings.get("sparse")[0]

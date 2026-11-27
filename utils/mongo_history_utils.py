@@ -6,7 +6,7 @@ from typing import List, Dict, Any
 
 from bson import ObjectId
 from dotenv import load_dotenv
-from pymongo import MongoClient, ASCENDING
+from pymongo import MongoClient, DESCENDING
 
 # 加载.env文件中的环境变量，使os.getenv能读取到配置
 load_dotenv()
@@ -79,6 +79,7 @@ def save_chat_message(
     """
     写入/更新单条会话记录到MongoDB
     支持两种模式：无message_id时新增记录，有message_id时更新已有记录
+    新增消息时记录创建时间 ts，更新消息时保留原值。
     :param session_id: 会话唯一标识，关联对话所属的会话
     :param role: 消息角色，固定值：user（用户）/assistant（助手）
     :param text: 对话核心内容，用户的提问或助手的回答
@@ -88,9 +89,6 @@ def save_chat_message(
     :param message_id: 记录主键ID（可选，有值则更新，无值则新增）
     :return: 插入/更新的记录唯一标识（新增返回ObjectId字符串，更新返回传入的message_id）
     """
-    # 生成当前时间的时间戳（秒级），用于记录消息的创建时间，后续用于排序和查询
-    ts = datetime.now().timestamp()
-
     # 构造要插入/更新的文档数据（MongoDB的基本数据单元是文档，类似Python字典）
     document = {
         "session_id": session_id,  # 会话ID，关联维度
@@ -99,7 +97,6 @@ def save_chat_message(
         "rewritten_query": rewritten_query or "",  # 问题优化后的改写，空值处理为空字符串
         "item_names": item_names,  # 关联商品名称列表
         "image_urls": image_urls,  # 关联图片URL列表
-        "ts": ts  # 时间戳，排序和时间筛选维度
     }
 
     # 获取全局的HistoryMongoTool实例，使用单例模式
@@ -115,6 +112,7 @@ def save_chat_message(
         return message_id
     else:
         # 无message_id：执行新增操作
+        document["ts"] = datetime.now().timestamp()
         result = mongo_tool.chat_message.insert_one(document)
         # 新增操作返回插入的ObjectId并转为字符串，便于上层使用（避免直接返回ObjectId对象）
         return str(result.inserted_id)
@@ -164,14 +162,11 @@ def get_recent_messages(session_id: str, limit: int = 10) -> List[Dict[str, Any]
         # 构造查询条件：仅查询指定session_id的记录
         query = {"session_id": session_id}
 
-        # 执行查询：按时间戳升序排序，限制返回条数
-        # find(query)：获取符合条件的游标（惰性加载，不立即查询）
-        # sort("ts", ASCENDING)：按ts字段升序（从旧到新），适配LLM上下文顺序
-        # limit(limit)：限制返回的最大条数
-        cursor = mongo_tool.chat_message.find(query).sort("ts", ASCENDING).limit(limit)
-        # 将游标转为列表，触发实际数据库查询，获取所有符合条件的文档
+        # 先按时间降序取最新的 limit 条消息。
+        cursor = mongo_tool.chat_message.find(query).sort("ts", DESCENDING).limit(limit)
         messages = list(cursor)
-        # 返回查询结果列表
+        # 按对话发生的顺序返回这批消息。
+        messages.reverse()
         return messages
     except Exception as e:
         # 捕获查询异常，记录错误日志

@@ -26,29 +26,29 @@ class NodeSearchEmbeddingHyde(NodeBase):
         核心思想：通过LLM生成假设性答案（HyDE文档），将其向量化后用于检索，以解决短查询语义稀疏问题。
 
         执行步骤：
-        1. 参数提取：从会话状态中获取改写后的查询（rewritten_query）和已确认的商品名（item_names）。
+        1. 参数提取：从会话状态中获取检索问题和已确认的商品名（item_names）。
         2. 生成假设文档 (Step 1)：调用LLM，基于用户问题生成一段假设性的理想回答（即HyDE文档）。
         3. 混合检索 (Step 2)：
            - 将“用户问题 + 假设文档”合并，通过 Embedding API 生成稠密和稀疏向量。
            - 在Milvus中执行混合检索（带商品名过滤），召回最相似的知识切片。
         4. 结果封装：返回检索到的切片列表和生成的假设文档，更新会话状态。
 
-        :param state: 会话状态字典，包含 rewritten_query, item_names 等
+        :param state: 会话状态字典，包含 original_query, item_names 等
         :return: 包含 hyde_embedding_chunks (检索结果) 和 hyde_doc (假设文档) 的字典
         """
 
 
         try:
             # 1、用户问题和已确认商品名
-            rewritten_query = state.get("rewritten_query")
+            query = state.get("rewritten_query") or state.get("original_query", "")
             item_names = state.get("item_names")
 
             # 2. 生成假设性文档
-            hyde_doc = self._step_1_create_hyde_doc(rewritten_query)
+            hyde_doc = self._step_1_create_hyde_doc(query)
 
-            # 3、用“重写问题 + 假设文档”检索切片
+            # 3、用“检索问题 + 假设文档”检索切片
             res = self._step_2_search_embedding_hyde(
-                rewritten_query=rewritten_query,
+                rewritten_query=query,
                 hyde_doc=hyde_doc,
                 item_names=item_names
             )
@@ -71,7 +71,7 @@ class NodeSearchEmbeddingHyde(NodeBase):
         HyDE的核心在于：利用LLM生成一个“虚构但相关”的文档，用该文档的向量去检索真实的文档，
         从而缓解短查询（Query）与长文档（Document）在语义空间不匹配的问题。
 
-        :param rewritten_query: 用户改写后的查询语句
+        :param rewritten_query: 用于检索的查询语句
         :return: LLM生成的假设性文档内容
         """
 
@@ -93,9 +93,9 @@ class NodeSearchEmbeddingHyde(NodeBase):
             item_names=None
     ):
         """
-        阶段2：利用“重写问题 + 假设性文档”生成 embedding，并到向量库检索切片。
+        阶段2：利用“检索问题 + 假设性文档”生成 embedding，并到向量库检索切片。
 
-        :param rewritten_query: 改写后的查询
+        :param rewritten_query: 用于检索的查询语句
         :param hyde_doc: Step 1 生成的假设性文档
         :param item_names: 商品名称列表，用于元数据过滤 (item_name in [...])
         :return: 检索结果列表

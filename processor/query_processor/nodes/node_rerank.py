@@ -33,7 +33,7 @@ class NodeRerank(NodeBase):
         """
         执行重排序
         流程: 合并多源文档 → Reranker 计算相关性 → 断崖检测动态截断
-        :param state: 需包含 rrf_chunks、web_search_docs、rewritten_query
+        :param state: 需包含 rrf_chunks、web_search_docs 和查询问题
         :return: 更新后的 state，包含 reranked_docs
         """
 
@@ -86,8 +86,8 @@ class NodeRerank(NodeBase):
     def _step_2_rerank_merged_docs(self, state: QueryGraphState, merged_multi_docs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """使用 Reranker 模型对文档进行精排"""
 
-        # 1. 获取改写后的问题
-        user_query = state.get("rewritten_query")
+        # 1. 获取检索问题
+        user_query = state.get("rewritten_query") or state.get("original_query", "")
 
         # 2. 清洗数据
         contents = [doc.get("content") for doc in merged_multi_docs]

@@ -24,7 +24,7 @@ class NodeItemNameConfirm(NodeBase):
     def process(self, state: QueryGraphState) -> QueryGraphState:
         """
         必要参数：session_id、original_query
-        更新参数：history、item_names、answer
+        更新参数：history、message_id、item_names、answer
 
         :param state: 工作流状态对象
         :return: 更新后的状态对象
@@ -42,6 +42,7 @@ class NodeItemNameConfirm(NodeBase):
 
         # 步骤3：用户初始消息保存
         message_id = save_chat_message(session_id, "user", original_query)
+        state["message_id"] = message_id
         logger.info(f"步骤3：用户消息已初始保存, ID: {message_id}")
 
         # 步骤4：提取商品名称

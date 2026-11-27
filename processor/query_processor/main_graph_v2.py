@@ -5,6 +5,7 @@ from langgraph.constants import END
 from langgraph.graph import StateGraph
 from processor.query_processor.nodes.node_answer_output import NodeAnswerOutput
 from processor.query_processor.nodes.node_item_name_confirm import NodeItemNameConfirm
+from processor.query_processor.nodes.node_query_rewrite import NodeQueryRewrite
 from processor.query_processor.nodes.node_rerank import NodeRerank
 from processor.query_processor.nodes.node_rrf import NodeRrf
 from processor.query_processor.nodes.node_search_embedding import NodeSearchEmbedding
@@ -38,6 +39,7 @@ class KBQueryWorkflowV2:
     def _init_nodes(self):
         """初始化所有业务节点（私有方法，封装节点创建逻辑）"""
         self.node_item_name_confirm = NodeItemNameConfirm()
+        self.node_query_rewrite = NodeQueryRewrite()
         self.node_search_embedding = NodeSearchEmbedding()
         self.node_search_embedding_hyde = NodeSearchEmbeddingHyde()
         self.node_web_search_mcp = NodeWebSearchMcp()
@@ -49,6 +51,7 @@ class KBQueryWorkflowV2:
         """注册所有节点到工作流（私有方法，统一管理节点注册）"""
         # 节点标识与实例属性名保持一致，便于维护
         self.workflow.add_node("node_item_name_confirm", self.node_item_name_confirm) # 确认主体
+        self.workflow.add_node("node_query_rewrite", self.node_query_rewrite)  # 改写问题
         self.workflow.add_node("node_search_embedding", self.node_search_embedding) # 向量搜索
         self.workflow.add_node("node_search_embedding_hyde", self.node_search_embedding_hyde) #假设性答案向量搜索
         self.workflow.add_node("node_web_search_mcp", self.node_web_search_mcp) # 联网搜索
@@ -74,8 +77,7 @@ class KBQueryWorkflowV2:
             """
             return "node_answer_output"
 
-        # 否则继续搜索流程
-        return ["node_search_embedding", "node_search_embedding_hyde", "node_web_search_mcp"]
+        return "node_query_rewrite"
 
 
     def _setup_routes(self):
@@ -89,13 +91,14 @@ class KBQueryWorkflowV2:
             self._route_after_item_name_confirm,
             {
                 "node_answer_output": "node_answer_output",
-                "node_search_embedding": "node_search_embedding",
-                "node_search_embedding_hyde": "node_search_embedding_hyde",
-                "node_web_search_mcp": "node_web_search_mcp"
+                "node_query_rewrite": "node_query_rewrite"
             }
         )
 
-        # 3. 多路搜索结果合并
+        # 3. 问题改写后并发执行搜索并合并结果
+        self.workflow.add_edge("node_query_rewrite", "node_search_embedding")
+        self.workflow.add_edge("node_query_rewrite", "node_search_embedding_hyde")
+        self.workflow.add_edge("node_query_rewrite", "node_web_search_mcp")
         self.workflow.add_edge("node_search_embedding", "node_rrf")
         self.workflow.add_edge("node_search_embedding_hyde", "node_rrf")
         self.workflow.add_edge("node_web_search_mcp", "node_rrf")

@@ -3,6 +3,7 @@ from langgraph.graph import StateGraph
 
 from processor.query_processor.nodes.node_answer_output import NodeAnswerOutput
 from processor.query_processor.nodes.node_item_name_confirm import NodeItemNameConfirm
+from processor.query_processor.nodes.node_query_rewrite import NodeQueryRewrite
 from processor.query_processor.nodes.node_rerank import NodeRerank
 from processor.query_processor.nodes.node_rrf import NodeRrf
 from processor.query_processor.nodes.node_search_embedding import NodeSearchEmbedding
@@ -29,6 +30,7 @@ class KBQueryWorkflow:
     def _init_nodes(self):
         """初始化所有业务节点（私有方法，封装节点创建逻辑）"""
         self.node_item_name_confirm = NodeItemNameConfirm()
+        self.node_query_rewrite = NodeQueryRewrite()
         self.node_search_embedding = NodeSearchEmbedding()
         self.node_search_embedding_hyde = NodeSearchEmbeddingHyde()
         self.node_web_search_mcp = NodeWebSearchMcp()
@@ -40,6 +42,7 @@ class KBQueryWorkflow:
         """注册所有节点到工作流（私有方法，统一管理节点注册）"""
         # 节点标识与实例属性名保持一致，便于维护
         self.workflow.add_node("node_item_name_confirm", self.node_item_name_confirm)  # 确认主体
+        self.workflow.add_node("node_query_rewrite", self.node_query_rewrite)  # 改写问题
         self.workflow.add_node("node_multi_search", lambda x: x)  # 虚拟节点：多路搜索分叉点（状态不变）
         self.workflow.add_node("node_search_embedding", self.node_search_embedding)  # 向量搜索
         self.workflow.add_node("node_search_embedding_hyde", self.node_search_embedding_hyde)  # 假设性答案向量搜索
@@ -60,11 +63,12 @@ class KBQueryWorkflow:
             self._route_after_item_name_confirm,
             {
                 "node_answer_output": "node_answer_output",
-                "node_multi_search": "node_multi_search"
+                "node_query_rewrite": "node_query_rewrite"
             }
         )
 
-        # 3. 并发执行搜索
+        # 3. 问题改写后并发执行搜索
+        self.workflow.add_edge("node_query_rewrite", "node_multi_search")
         self.workflow.add_edge("node_multi_search", "node_search_embedding")
         self.workflow.add_edge("node_multi_search", "node_search_embedding_hyde")
         self.workflow.add_edge("node_multi_search", "node_web_search_mcp")
@@ -98,8 +102,7 @@ class KBQueryWorkflow:
             """
             return "node_answer_output"
 
-        # 否则继续搜索流程
-        return "node_multi_search"
+        return "node_query_rewrite"
 
     def compile(self):
         """编译工作流（公开方法，支持手动触发编译）"""
